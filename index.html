@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vybora</title>
-  <link rel="manifest" href="manifest.webmanifest">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#c13584">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -178,8 +178,18 @@ try {
   .profil-tete { max-width:500px; margin:8px auto 14px; padding:16px; background:var(--carte);
                  border:1px solid var(--bord); border-radius:10px;
                  display:flex; align-items:center; gap:16px; }
+  .profil-tete > div:last-child { min-width:0; flex:1; }
   .profil-nom { font-size:18px; font-weight:bold; }
   .profil-nb { font-size:13px; color:var(--grisTexte); margin-top:4px; line-height:1.5; }
+  .profil-bio { font-size:14px; margin-top:8px; line-height:1.4; word-wrap:break-word;
+                white-space:pre-wrap; }
+  .lienBio { background:none; border:none; color:#0095f6; font-weight:bold; font-size:13px;
+             cursor:pointer; padding:6px 0 0; }
+  .bioEdit { margin-top:8px; }
+  .bioEdit input { width:100%; padding:8px; border:1px solid var(--bord); border-radius:6px;
+                   font-size:14px; }
+  .bioEdit .btn { margin-right:6px; margin-top:6px; padding:7px 12px; }
+  .bioCompte { font-size:12px; color:var(--grisTexte); margin-top:4px; }
   .profil-tete .btn { margin-top:8px; padding:8px 14px; }
   .change { display:inline-block; margin-top:8px; padding:7px 12px; border-radius:8px;
             background:var(--gris); font-weight:bold; font-size:13px; cursor:pointer; }
@@ -348,6 +358,7 @@ const VIDEO_MAX_SEC = 60;
 const STORY_MAX_SEC = 30;
 const STORY_PHOTO_MS = 5000;
 const PHOTOS_MAX = 4;
+const BIO_MAX = 150;
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -357,6 +368,7 @@ let arrets = [];
 let docs = [];
 let videosDocs = [];
 let storiesDocs = [];
+let bios = {};
 let photos = {};
 let suivis = {};
 let pseudosListe = {};
@@ -376,6 +388,7 @@ let convActuelle = null;
 let messagesConv = [];
 let arretMessages = null;
 let edition = null; // légende en cours de modification : { id, texte }
+let editBio = null; // bio en cours de modification : { texte }
 let viewer = null;  // story en cours de lecture : { nom, items, i, timer }
 let timerToast = null;
 
@@ -523,6 +536,7 @@ $("btnOublie").onclick = async () => {
 function aller(v) {
   fermerConv();
   edition = null;
+  editBio = null;
   profilActuel = null;
   vueConvs = false;
   vue = v;
@@ -544,6 +558,7 @@ $("navProfil").onclick = () => ouvrirProfil(nomUtilisateur());
 $("btnMsgs").onclick = () => {
   fermerConv();
   edition = null;
+  editBio = null;
   profilActuel = null;
   vueConvs = true;
   rendre();
@@ -586,6 +601,7 @@ onAuthStateChanged(auth, user => {
   fermerConv();
   fermerViewer(false);
   edition = null;
+  editBio = null;
   profilActuel = null;
   vue = "accueil";
   onglet = "tous";
@@ -596,6 +612,7 @@ onAuthStateChanged(auth, user => {
   docs = [];
   videosDocs = [];
   storiesDocs = [];
+  bios = {};
   photos = {};
   suivis = {};
   pseudosListe = {};
@@ -1139,6 +1156,11 @@ function afficherFil() {
     storiesDocs = snap.docs;
     if (!viewer) rendreStories();
   }, () => {}));
+  arrets.push(onSnapshot(collection(db, "bios"), snap => {
+    bios = {};
+    snap.forEach(d => { bios[d.id] = d.data().texte || ""; });
+    rendre();
+  }, () => {}));
   arrets.push(onSnapshot(collection(db, "profils"), snap => {
     photos = {};
     snap.forEach(d => { photos[d.id] = d.data().img; });
@@ -1243,6 +1265,7 @@ function voirNotifs() {
 function ouvrirProfil(nom) {
   fermerConv();
   edition = null;
+  editBio = null;
   vueConvs = false;
   profilActuel = nom;
   recherche = "";
@@ -1346,10 +1369,19 @@ function rendreRecherche() {
     const ligne = document.createElement("div");
     ligne.className = "resultat";
     ligne.onclick = () => ouvrirProfil(n);
+    const col = document.createElement("div");
     const nom = document.createElement("div");
     nom.className = "nom";
     nom.textContent = n;
-    ligne.append(avatar(n, false), nom);
+    col.append(nom);
+    const b = bios[n.toLowerCase()];
+    if (b) {
+      const d = document.createElement("div");
+      d.className = "dernier";
+      d.textContent = b.length > 60 ? b.slice(0, 60) + "…" : b;
+      col.append(d);
+    }
+    ligne.append(avatar(n, false), col);
     $("fil").append(ligne);
   });
 }
@@ -1597,6 +1629,63 @@ function rendre() {
   liste.forEach(d => $("fil").append(carte(d)));
 }
 
+// Bio du profil : texte, ou champ de modification pour sa propre bio
+function blocBio(cle, cestMoi) {
+  const bio = bios[cle] || "";
+  const bloc = document.createElement("div");
+
+  if (cestMoi && editBio) {
+    bloc.className = "bioEdit";
+    const champ = document.createElement("input");
+    champ.type = "text";
+    champ.maxLength = BIO_MAX;
+    champ.placeholder = "Écris une phrase sur toi...";
+    champ.value = editBio.texte;
+    const compte = document.createElement("div");
+    compte.className = "bioCompte";
+    const majCompte = () => { compte.textContent = champ.value.length + "/" + BIO_MAX; };
+    majCompte();
+    champ.oninput = () => { editBio.texte = champ.value; majCompte(); };
+    const ok = document.createElement("button");
+    ok.className = "btn";
+    ok.textContent = "Enregistrer";
+    ok.onclick = async () => {
+      const t = champ.value.trim().slice(0, BIO_MAX);
+      ok.disabled = true;
+      try {
+        await setDoc(doc(db, "bios", cle), { uid: auth.currentUser.uid, texte: t });
+        editBio = null;
+        rendre();
+      } catch (err) {
+        alert("Bio non enregistrée : " + (err.code || "erreur"));
+        ok.disabled = false;
+      }
+    };
+    const non = document.createElement("button");
+    non.className = "btn gris";
+    non.textContent = "Annuler";
+    non.onclick = () => { editBio = null; rendre(); };
+    bloc.append(champ, compte, ok, non);
+    setTimeout(() => champ.focus(), 0);
+    return bloc;
+  }
+
+  if (bio) {
+    const t = document.createElement("div");
+    t.className = "profil-bio";
+    t.textContent = bio;
+    bloc.append(t);
+  }
+  if (cestMoi) {
+    const lien = document.createElement("button");
+    lien.className = "lienBio";
+    lien.textContent = bio ? "✏️ Modifier la bio" : "✏️ Ajouter une bio";
+    lien.onclick = () => { editBio = { texte: bio }; rendre(); };
+    bloc.append(lien);
+  }
+  return bloc;
+}
+
 function rendreProfil() {
   const mes = tousPosts().filter(d => d.data().user === profilActuel);
   const moi = nomUtilisateur().toLowerCase();
@@ -1610,7 +1699,7 @@ function rendreProfil() {
   retour.className = "retour";
   const br = document.createElement("button");
   br.textContent = "← Retour au fil";
-  br.onclick = () => { profilActuel = null; rendre(); };
+  br.onclick = () => { editBio = null; profilActuel = null; rendre(); };
   retour.append(br);
 
   const tete = document.createElement("div");
@@ -1625,7 +1714,7 @@ function rendreProfil() {
   nb.textContent = pluriel(mes.length, "publication") + " · " +
                    pluriel(abonnes, "abonné") + " · " +
                    pluriel(abonnements, "abonnement");
-  infos.append(nom, nb);
+  infos.append(nom, nb, blocBio(cle, cestMoi));
 
   if (cestMoi) {
     const lab = document.createElement("label");
