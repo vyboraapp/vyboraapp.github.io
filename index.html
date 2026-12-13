@@ -372,6 +372,7 @@ let videosDocs = [];
 let storiesDocs = [];
 let bios = {};
 let favoris = [];
+let bloques = [];
 let photos = {};
 let suivis = {};
 let pseudosListe = {};
@@ -617,6 +618,7 @@ onAuthStateChanged(auth, user => {
   storiesDocs = [];
   bios = {};
   favoris = [];
+  bloques = [];
   photos = {};
   suivis = {};
   pseudosListe = {};
@@ -869,6 +871,7 @@ function groupesStories() {
   storiesActives().slice().sort((a, b) => msDoc(a) - msDoc(b)).forEach(d => {
     const u = d.data().user || "";
     const k = u.toLowerCase();
+    if (estBloque(k)) return;
     if (!m[k]) m[k] = { nom: u, items: [] };
     m[k].items.push(d);
   });
@@ -1169,6 +1172,11 @@ function afficherFil() {
     favoris = (snap.exists() && Array.isArray(snap.data().liste)) ? snap.data().liste : [];
     rendre();
   }, () => {}));
+  arrets.push(onSnapshot(doc(db, "bloques", nomUtilisateur().toLowerCase()), snap => {
+    bloques = (snap.exists() && Array.isArray(snap.data().liste)) ? snap.data().liste : [];
+    rendre();
+    majCloche();
+  }, () => {}));
   arrets.push(onSnapshot(collection(db, "profils"), snap => {
     photos = {};
     snap.forEach(d => { photos[d.id] = d.data().img; });
@@ -1199,18 +1207,44 @@ function afficherFil() {
   }, () => {}));
 }
 
+// Personnes bloquées : on ne voit plus leurs contenus
+function estBloque(nom) {
+  return bloques.includes((nom || "").toLowerCase());
+}
+function notifsVisibles() {
+  return notifs.filter(n => !estBloque(n.de));
+}
+async function basculerBlocage(cle, bloquer) {
+  const moiKey = nomUtilisateur().toLowerCase();
+  try {
+    await setDoc(doc(db, "bloques", moiKey), {
+      uid: auth.currentUser.uid,
+      liste: bloquer ? arrayUnion(cle) : arrayRemove(cle)
+    }, { merge: true });
+    if (bloquer) {
+      // On arrête aussi de suivre cette personne
+      setDoc(doc(db, "suivis", moiKey), {
+        uid: auth.currentUser.uid,
+        liste: arrayRemove(cle)
+      }, { merge: true }).catch(() => {});
+    }
+  } catch (e) {
+    alert("Blocage impossible : " + (e.code || "erreur"));
+  }
+}
+
 // Photos et vidéos ensemble, les plus récentes d'abord
 function msDoc(d) {
   const t = d.data().date;
   return t && t.toMillis ? t.toMillis() : Date.now();
 }
 function tousPosts() {
-  return docs.concat(videosDocs).sort((a, b) => msDoc(b) - msDoc(a));
+  return docs.concat(videosDocs).filter(d => !estBloque(d.data().user)).sort((a, b) => msDoc(b) - msDoc(a));
 }
 
 // Pastille rouge sur le cœur avec le nombre de notifications non lues
 function majCloche() {
-  const n = notifs.filter(x => !x.lu).length;
+  const n = notifsVisibles().filter(x => !x.lu).length;
   const b = $("badgeNotif");
   b.textContent = n > 9 ? "9+" : String(n);
   b.style.display = n > 0 ? "block" : "none";
@@ -1226,7 +1260,7 @@ function voirNotifs() {
   const liste = $("boiteListe");
   liste.innerHTML = "";
 
-  const triees = notifs.slice().sort((a, b) => msNotif(b) - msNotif(a)).slice(0, 30);
+  const triees = notifsVisibles().slice().sort((a, b) => msNotif(b) - msNotif(a)).slice(0, 30);
 
   if (triees.length === 0) {
     const v = document.createElement("div");
@@ -1351,7 +1385,7 @@ function tousLesNoms() {
     if (u) carte[u.toLowerCase()] = u;
   });
   carte[nomUtilisateur().toLowerCase()] = nomUtilisateur();
-  return Object.values(carte);
+  return Object.values(carte).filter(n => !estBloque(n));
 }
 
 function rendreRecherche() {
@@ -1403,6 +1437,10 @@ function fermerConv() {
 }
 
 function ouvrirConv(nom) {
+  if (estBloque(nom)) {
+    alert("Tu as bloqué cette personne. Débloque-la pour lui écrire.");
+    return;
+  }
   const cible = pseudosListe[(nom || "").toLowerCase()];
   if (!cible || !cible.uid) {
     alert("Cette personne doit d'abord se reconnecter une fois pour pouvoir recevoir des messages.");
@@ -1545,6 +1583,7 @@ function rendreConvs() {
   triees.forEach(c => {
     const autre = (c.participants || []).find(u => u !== moi);
     const nom = (c.noms && c.noms[autre]) || "Utilisateur";
+    if (estBloque(nom)) return;
     const ms = c.date && c.date.toMillis ? c.date.toMillis() : Date.now();
 
     const ligne = document.createElement("div");
@@ -1574,7 +1613,7 @@ function majNav() {
   $("navVideos").className = (surFil && vue === "videos") ? "actif" : "";
   $("navProfil").className =
     ((profilActuel && !convActuelle && profilActuel.toLowerCase() === moi) ||
-     (surFil && vue === "favoris")) ? "actif" : "";
+     (surFil && (vue === "favoris" || vue === "bloques"))) ? "actif" : "";
   $("btnMsgs").className = "iconeTete" + ((vueConvs || convActuelle) ? " actif" : "");
 }
 
@@ -1626,6 +1665,42 @@ function rendre() {
       $("fil").append(v);
     }
     sauves.forEach(d => $("fil").append(carte(d)));
+    return;
+  }
+
+  if (vue === "bloques") {
+    const r = document.createElement("div");
+    r.className = "retour";
+    const rb = document.createElement("button");
+    rb.textContent = "← Retour au profil";
+    rb.onclick = () => ouvrirProfil(nomUtilisateur());
+    r.append(rb);
+    const t = document.createElement("div");
+    t.className = "titre";
+    t.textContent = "🚫 Comptes bloqués";
+    $("fil").append(r, t);
+    if (bloques.length === 0) {
+      const v = document.createElement("div");
+      v.className = "vide";
+      v.textContent = "Tu n'as bloqué personne.";
+      $("fil").append(v);
+    }
+    bloques.forEach(k => {
+      const nomAff = (pseudosListe[k] && pseudosListe[k].nom) || k;
+      const ligne = document.createElement("div");
+      ligne.className = "resultat";
+      ligne.style.cursor = "default";
+      const n = document.createElement("div");
+      n.className = "nom";
+      n.style.flex = "1";
+      n.textContent = nomAff;
+      const deb = document.createElement("button");
+      deb.className = "btn gris";
+      deb.textContent = "Débloquer";
+      deb.onclick = () => basculerBlocage(k, false);
+      ligne.append(avatar(nomAff, false), n, deb);
+      $("fil").append(ligne);
+    });
     return;
   }
 
@@ -1783,7 +1858,12 @@ function rendreProfil() {
     favBtn.textContent = "🔖 Enregistrés";
     favBtn.style.marginRight = "8px";
     favBtn.onclick = () => aller("favoris");
-    infos.append(lab, info, document.createElement("br"), favBtn, quitter);
+    const blocBtn = document.createElement("button");
+    blocBtn.className = "btn gris";
+    blocBtn.textContent = "🚫 Bloqués";
+    blocBtn.style.marginRight = "8px";
+    blocBtn.onclick = () => aller("bloques");
+    infos.append(lab, info, document.createElement("br"), favBtn, blocBtn, quitter);
   } else {
     const bouton = document.createElement("button");
     bouton.className = "btn" + (jeSuis ? " gris" : "");
@@ -1808,7 +1888,26 @@ function rendreProfil() {
     message.style.marginLeft = "8px";
     message.textContent = "✉️ Message";
     message.onclick = () => ouvrirConv(profilActuel);
-    infos.append(bouton, message);
+    const bloquer = document.createElement("button");
+    bloquer.className = "btn gris";
+    bloquer.style.marginLeft = "8px";
+    bloquer.textContent = "🚫 Bloquer";
+    bloquer.onclick = () => {
+      if (!confirm("Bloquer " + profilActuel + " ? Tu ne verras plus ses publications, ses stories ni ses messages.")) return;
+      basculerBlocage(cle, true);
+    };
+    if (estBloque(cle)) {
+      const info = document.createElement("div");
+      info.className = "profil-bio";
+      info.textContent = "Tu as bloqué cette personne.";
+      const debloquer = document.createElement("button");
+      debloquer.className = "btn";
+      debloquer.textContent = "Débloquer";
+      debloquer.onclick = () => basculerBlocage(cle, false);
+      infos.append(info, debloquer);
+    } else {
+      infos.append(bouton, message, bloquer);
+    }
   }
 
   tete.append(av, infos);
@@ -1817,7 +1916,7 @@ function rendreProfil() {
   if (mes.length === 0) {
     const v = document.createElement("div");
     v.className = "vide";
-    v.textContent = "Aucune publication pour le moment";
+    v.textContent = estBloque(cle) ? "Les publications de cette personne sont masquées." : "Aucune publication pour le moment";
     $("fil").append(v);
     return;
   }
@@ -2033,7 +2132,7 @@ function carte(d) {
 
   div.append(ent, media, a, l);
 
-  (p.commentaires || []).forEach(c => {
+  (p.commentaires || []).filter(c => !estBloque(c.user)).forEach(c => {
     const ligne = document.createElement("div");
     ligne.className = "com";
     const cn = document.createElement("b");
