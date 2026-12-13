@@ -160,7 +160,9 @@ try {
   .compteur { position:absolute; top:10px; right:10px; background:rgba(0,0,0,.6); color:#fff;
               font-size:12px; font-weight:bold; padding:3px 9px; border-radius:12px; }
 
-  .actions { padding:10px 12px 4px; font-size:26px; }
+  .actions { padding:10px 12px 4px; font-size:26px; display:flex; align-items:center; }
+  .fav { margin-left:auto; cursor:pointer; padding:0 2px; line-height:0; }
+  .fav svg { width:24px; height:24px; display:block; }
   .coeur { cursor:pointer; }
   .nblikes { font-size:14px; font-weight:bold; margin-left:8px; cursor:pointer; }
   .legende, .com { padding:2px 12px; font-size:14px; line-height:1.4; word-wrap:break-word; }
@@ -369,6 +371,7 @@ let docs = [];
 let videosDocs = [];
 let storiesDocs = [];
 let bios = {};
+let favoris = [];
 let photos = {};
 let suivis = {};
 let pseudosListe = {};
@@ -613,6 +616,7 @@ onAuthStateChanged(auth, user => {
   videosDocs = [];
   storiesDocs = [];
   bios = {};
+  favoris = [];
   photos = {};
   suivis = {};
   pseudosListe = {};
@@ -1161,6 +1165,10 @@ function afficherFil() {
     snap.forEach(d => { bios[d.id] = d.data().texte || ""; });
     rendre();
   }, () => {}));
+  arrets.push(onSnapshot(doc(db, "favoris", nomUtilisateur().toLowerCase()), snap => {
+    favoris = (snap.exists() && Array.isArray(snap.data().liste)) ? snap.data().liste : [];
+    rendre();
+  }, () => {}));
   arrets.push(onSnapshot(collection(db, "profils"), snap => {
     photos = {};
     snap.forEach(d => { photos[d.id] = d.data().img; });
@@ -1565,7 +1573,8 @@ function majNav() {
   $("navRecherche").className = (surFil && vue === "recherche") ? "actif" : "";
   $("navVideos").className = (surFil && vue === "videos") ? "actif" : "";
   $("navProfil").className =
-    (profilActuel && !convActuelle && profilActuel.toLowerCase() === moi) ? "actif" : "";
+    ((profilActuel && !convActuelle && profilActuel.toLowerCase() === moi) ||
+     (surFil && vue === "favoris")) ? "actif" : "";
   $("btnMsgs").className = "iconeTete" + ((vueConvs || convActuelle) ? " actif" : "");
 }
 
@@ -1597,6 +1606,28 @@ function rendre() {
   if (profilActuel) { rendreProfil(); return; }
   if (vueConvs) { rendreConvs(); return; }
   if (vue === "recherche") { rendreRecherche(); return; }
+
+  if (vue === "favoris") {
+    const r = document.createElement("div");
+    r.className = "retour";
+    const rb = document.createElement("button");
+    rb.textContent = "← Retour au profil";
+    rb.onclick = () => ouvrirProfil(nomUtilisateur());
+    r.append(rb);
+    const t = document.createElement("div");
+    t.className = "titre";
+    t.textContent = "🔖 Enregistrés";
+    $("fil").append(r, t);
+    const sauves = tousPosts().filter(d => favoris.includes(d.id));
+    if (sauves.length === 0) {
+      const v = document.createElement("div");
+      v.className = "vide";
+      v.textContent = "Rien d'enregistré pour l'instant. Appuie sur le marque-page d'une publication pour la retrouver ici.";
+      $("fil").append(v);
+    }
+    sauves.forEach(d => $("fil").append(carte(d)));
+    return;
+  }
 
   let liste = tousPosts();
 
@@ -1747,7 +1778,12 @@ function rendreProfil() {
     quitter.className = "btn gris";
     quitter.textContent = "Se déconnecter";
     quitter.onclick = () => signOut(auth);
-    infos.append(lab, info, document.createElement("br"), quitter);
+    const favBtn = document.createElement("button");
+    favBtn.className = "btn gris";
+    favBtn.textContent = "🔖 Enregistrés";
+    favBtn.style.marginRight = "8px";
+    favBtn.onclick = () => aller("favoris");
+    infos.append(lab, info, document.createElement("br"), favBtn, quitter);
   } else {
     const bouton = document.createElement("button");
     bouton.className = "btn" + (jeSuis ? " gris" : "");
@@ -1943,7 +1979,18 @@ function carte(d) {
   nb.className = "nblikes";
   nb.textContent = likes.length + " j'aime";
   nb.onclick = () => voirLikes(likes);
-  a.append(coeur, nb);
+  const estFav = favoris.includes(d.id);
+  const marque = document.createElement("span");
+  marque.className = "fav";
+  marque.title = estFav ? "Retirer des enregistrés" : "Enregistrer";
+  marque.innerHTML = '<svg viewBox="0 0 24 24" style="fill:' + (estFav ? "currentColor" : "none") + '"><path d="M6 3h12v18l-6-4-6 4z"/></svg>';
+  marque.onclick = () => {
+    setDoc(doc(db, "favoris", nomUtilisateur().toLowerCase()), {
+      uid: uid,
+      liste: estFav ? arrayRemove(d.id) : arrayUnion(d.id)
+    }, { merge: true }).catch(err => alert("Impossible d'enregistrer : " + (err.code || "erreur")));
+  };
+  a.append(coeur, nb, marque);
 
   // Légende : texte normal, ou champ de modification si on est en train de l'éditer
   let l;
